@@ -26,7 +26,12 @@ jobs:
       - name: Build release APK
         run: |
           set -o pipefail
-          gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          for i in 1 2 3; do
+            if gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log; then exit 0; fi
+            grep -q "status code 429\|Could not resolve" build.log || exit 1
+            echo "Dependency download failed, retrying in 60s ($i/3)"; sleep 60
+          done
+          exit 1
 
       - name: Name APK with version
         run: |
