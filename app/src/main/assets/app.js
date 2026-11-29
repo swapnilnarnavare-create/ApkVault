@@ -1,6 +1,6 @@
 /* Read.ly v1.0 — reading app UI */
 'use strict';
-const VERSION = '1.1';
+const VERSION = '1.1.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const isAndroid = typeof window.Android !== 'undefined';
@@ -1081,10 +1081,8 @@ function kv(op, key, val) {
 }
 async function seedLang(l) {
   if (await kv('get', `./${l}.traineddata`)) return;
-  if (typeof DecompressionStream === 'undefined') return;
-  const r = await fetch(`lib/ocr/${l}.traineddata.gz`); if (!r.ok) throw new Error('Missing language data');
-  const buf = new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-  await kv('set', `./${l}.traineddata`, buf);
+  const r = await fetch(`lib/ocr/${l}.traineddata`); if (!r.ok) throw new Error('Missing language data');
+  await kv('set', `./${l}.traineddata`, new Uint8Array(await r.arrayBuffer()));
 }
 async function getOcr(lang) {
   if (OCRK.worker && OCRK.lang === lang) return OCRK.worker;
@@ -1093,7 +1091,7 @@ async function getOcr(lang) {
   for (const l of lang.split('+')) { try { await seedLang(l); } catch (e) { console.warn(e); } }
   const wp = await blobUrl('lib/ocr/worker.min.js');
   const core = await blobUrl('lib/ocr/' + (simdOK() ? 'tesseract-core-simd-lstm.wasm.js' : 'tesseract-core-lstm.wasm.js'));
-  OCRK.worker = await Tesseract.createWorker(lang, 1, { workerPath: wp, corePath: core + '#core.js', langPath: location.origin + '/lib/ocr', gzip: true, workerBlobURL: false });
+  OCRK.worker = await Tesseract.createWorker(lang, 1, { workerPath: wp, corePath: core + '#core.js', langPath: location.origin + '/lib/ocr', gzip: false, workerBlobURL: false });
   OCRK.lang = lang; return OCRK.worker;
 }
 function ocrParas(text) {
@@ -1143,7 +1141,7 @@ async function ocrBook(b) {
     b.ocr.state = 'running';
     for (let p = b.ocr.done; p < n; p++) {
       while (Run.on || document.hidden) await sleep(1500);
-      if (!books.includes(b)) return;
+      if (!books.includes(b) || !b.ocr) return;
       const r = await w.recognize(await renderForOcr(pdf, p));
       await DB.put('ocr', `${b.id}:${p}`, r.data.confidence < 30 ? [] : ocrParas(r.data.text));
       b.ocr.done = p + 1; await saveBook(b); ocrUi();
@@ -1152,6 +1150,7 @@ async function ocrBook(b) {
     await rebuildFromOcr(b, n);
   } catch (e) {
     console.error('OCR', e);
+    if (!b.ocr) return;
     b.ocr.fail = (b.ocr.fail || 0) + 1;
     if (b.ocr.fail >= 3) { b.ocr.state = 'failed'; toast(`Couldn't prepare text for "${b.title}"`); }
     await saveBook(b); await sleep(2000);
