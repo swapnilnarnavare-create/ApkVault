@@ -1,6 +1,6 @@
 /* Read.ly v1.0 — reading app UI */
 'use strict';
-const VERSION = '1.0';
+const VERSION = '1.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const isAndroid = typeof window.Android !== 'undefined';
@@ -35,8 +35,8 @@ const DB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('readly', 1);
-      r.onupgradeneeded = () => { const d = r.result; ['books', 'content', 'covers', 'files'].forEach(n => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); }); };
+      const r = indexedDB.open('readly', 2);
+      r.onupgradeneeded = () => { const d = r.result; ['books', 'content', 'covers', 'files', 'ocr'].forEach(n => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); }); };
       r.onsuccess = () => { this.db = r.result; res(); };
       r.onerror = () => rej(r.error);
     });
@@ -142,7 +142,7 @@ function renderLibrary() {
   const l = sorted();
   if (!l.length) h += `<p class="note" style="text-align:center;padding-top:30px">${S.filter === 'completed' ? 'Books you finish will show up here.' : 'Books you start will show up here.'}</p>`;
   h += `<div class="${S.view === 'grid' ? 'grid' : 'list'}">` + l.map(b => `<div class="card" data-id="${b.id}">${coverHTML(b)}<div class="meta"><h4>${esc(b.title)}</h4><div class="au">${esc(b.author || 'Unknown author')}</div>
-    <div class="pg">${b.completed ? '<span style="color:var(--green)">Finished</span>' : (b.opened ? IC.book + pct(b) + '%' : '<span style="color:var(--ac)">New</span>')}<span style="margin-left:auto;text-transform:uppercase;font-size:10.5px;letter-spacing:.6px">${b.ext}</span></div></div></div>`).join('') + '</div>';
+    <div class="pg">${ocrActive(b) ? `<span style="color:var(--ac)">Preparing text ${ocrPct(b)}%</span>` : b.completed ? '<span style="color:var(--green)">Finished</span>' : (b.opened ? IC.book + pct(b) + '%' : '<span style="color:var(--ac)">New</span>')}<span style="margin-left:auto;text-transform:uppercase;font-size:10.5px;letter-spacing:.6px">${b.ext}</span></div></div></div>`).join('') + '</div>';
   el.innerHTML = h;
   bindLibHdr();
   $$('.chip', el).forEach(c => c.onclick = () => { S.filter = c.dataset.f; saveS(); renderLibrary(); });
@@ -184,6 +184,7 @@ async function removeBook(b) {
   books = books.filter(x => x.id !== b.id);
   await DB.del('books', b.id); await DB.del('content', b.id); await DB.del('covers', b.id); await DB.del('files', b.id).catch(() => { });
   delete covers[b.id];
+  for (let p = 0; p < (b.pages || 0); p++) DB.del('ocr', `${b.id}:${p}`).catch(() => { });
   if (b.file) native('deleteBook', b.file);
   renderLibrary(); toast('Removed from library');
 }
@@ -223,11 +224,14 @@ async function ingest(o) {
     meta.words = meta.chWords.reduce((a, b) => a + b, 0);
     meta.pages = res.pdfPages || 0;
     meta.scanned = !!res.scanned;
+    if (res.needsOcr) meta.ocr = { state: 'pending', done: 0, lang: res.ocrLang || null };
+    meta.ocrChecked = true;
     if (!res.chapters.length) throw new Error('No readable text found in this book');
     await DB.put('content', o.id, { chapters: res.chapters, toc: res.toc, pageMap: res.pageMap || null });
     if (res.cover) { covers[o.id] = res.cover; await DB.put('covers', o.id, res.cover); }
     await saveBook(meta); books.push(meta);
-    toast(meta.scanned ? 'Added. This PDF is scanned, so it opens as original pages.' : `Added "${meta.title}"`);
+    toast(meta.ocr ? `Added. Preparing clean text for "${meta.title}" in the background.` : `Added "${meta.title}"`);
+    if (meta.ocr) setTimeout(ocrPump, 500);
   } catch (err) {
     console.error(err);
     toast('Couldn\'t import: ' + (err && err.message ? err.message : 'unknown error'));
@@ -436,28 +440,42 @@ async function parsePdf(buf, prog) {
   if (starts.length < 2) { starts = []; for (let p = 0; p < n; p += 10) starts.push({ p, t: `Pages ${p + 1}–${Math.min(n, p + 10)}` }); }
   else if (starts[0].p > 0) starts.unshift({ p: 0, t: 'Opening pages' });
   const ranges = [];
+  const allText = pages.map(ps => ps.map(x => x.t).join(' ')).join(' ');
+  const broken = brokenIndic(allText);
   starts.forEach((s, i) => {
     const end = i + 1 < starts.length ? starts[i + 1].p : n;
     for (let a = s.p, k = 0; a < end; a += 20, k++) ranges.push({ a, b: Math.min(end, a + 20), t: k ? `${s.t} (${k + 1})` : s.t });
   });
-  const chapters = [], toc = [], pageMap = new Array(n);
+  const built = buildPdfChapters(ranges, pages);
+  prog(1);
+  await pdf.destroy();
+  const deva = (allText.match(/[\u0900-\u097F]/g) || []).length;
+  return { title, author, cover, ...built, pdfPages: n, scanned, needsOcr: scanned || broken, ocrLang: deva > 50 ? 'mar' : null };
+}
+function buildPdfChapters(ranges, pages) {
+  const chapters = [], toc = [], pageMap = new Array(pages.length);
+  const EMPTY = 'No text on these pages. Switch to Original pages in Aa to see them.';
   for (const r of ranges) {
     let html = '', words = 0;
     for (let p = r.a; p < r.b; p++) {
       pageMap[p] = { ch: chapters.length, w: words };
-      for (const para of pages[p]) {
+      for (const para of (pages[p] || [])) {
         const e = esc(para.t);
         html += para.head ? `<h3 data-p="${p}">${e}</h3>` : `<p data-p="${p}">${e}</p>`;
         words += countWords(para.t);
       }
     }
-    if (!words) html = `<p class="ni" data-p="${r.a}" style="color:var(--rt2)">No selectable text on these pages. Switch to Original pages in Aa to read them.</p>`, words = countWords('No selectable text on these pages. Switch to Original pages in Aa to read them.');
+    if (!words) { html = `<p class="ni" data-p="${r.a}" style="color:var(--rt2)">${EMPTY}</p>`; words = countWords(EMPTY); }
     toc.push({ t: r.t, ch: chapters.length, lvl: 1 });
     chapters.push({ title: r.t, html, words });
   }
-  prog(1);
-  await pdf.destroy();
-  return { title, author, cover, chapters, toc, pageMap, pdfPages: n, scanned };
+  return { chapters, toc, pageMap };
+}
+function brokenIndic(t) {
+  const deva = (t.match(/[\u0900-\u097F]/g) || []).length; if (deva < 300) return false;
+  const virama = (t.match(/\u094D/g) || []).length;
+  const leadI = (t.match(/(^|[\s“"‘'(])\u093F/g) || []).length;
+  return virama / deva < 0.012 || leadI / deva > 0.002;
 }
 
 /* ---------- reader ---------- */
@@ -472,10 +490,10 @@ async function openBook(id) {
   reader.classList.remove('hidden');
   native('setImmersive', true); if (S.keepOn) native('keepScreenOn', true);
   applyReaderStyle();
-  setChrome(S.mode !== 'manual');
+  setChrome(true);
   lastAct = Date.now();
   const pos = b.pos || { ch: 0, w: 0 };
-  if (b.ext === 'pdf' && (S.layout === 'original' || b.scanned)) { await renderChapter(pos.ch, pos.w); await showOriginal(true); }
+  if (b.ext === 'pdf' && (S.layout === 'original' || !textReady(b))) { await renderChapter(pos.ch, pos.w); await showOriginal(true); }
   else { $('#orig').classList.add('hidden'); await renderChapter(clamp(pos.ch, 0, content.chapters.length - 1), pos.w); }
 }
 function closeReader() {
@@ -606,9 +624,9 @@ async function finishBook() {
 function setChrome(on) {
   R.chrome = on;
   $('#rTop').classList.toggle('off', !on);
-  const showBottom = on && S.mode !== 'manual' && !Run.on;
-  $('#rBottom').classList.toggle('off', !showBottom);
-  $('#modeChipT').textContent = modeSummary();
+  $('#rBottom').classList.toggle('off', !(on && !Run.on));
+  $('#modeChipT').textContent = S.mode === 'manual' ? 'Manual • Choose a speed mode' : modeSummary();
+  $('#startBtn').classList.toggle('hidden', S.mode === 'manual');
 }
 let tx = 0, ty = 0, tt = 0, swiped = false;
 reader.addEventListener('touchstart', e => { if (e.target.closest('.rbar,#orig')) return; tx = e.touches[0].clientX; ty = e.touches[0].clientY; tt = Date.now(); swiped = false; }, { passive: true });
@@ -630,7 +648,7 @@ $('#rBack').onclick = closeReader;
 $('#rAa').onclick = aaSheet;
 $('#rToc').onclick = tocSheet;
 $('#pill').onclick = gotoSheet;
-$('#modeChip').onclick = speedSheet;
+$('#modeChip').onclick = () => { if (S.mode === 'manual') modeSheet(); else speedSheet(); };
 $('#startBtn').onclick = () => startRun();
 $('#rMark').onclick = () => {
   const b = R.book; b.bookmarks = b.bookmarks || [];
@@ -657,6 +675,7 @@ function aaSheet() {
   const isPdf = R.book.ext === 'pdf';
   const thLbl = { dark: ['Dark', '#121214', '#E4E0D8'], black: ['Black', '#000', '#C9C5BD'], sepia: ['Sepia', '#F2E8D6', '#3D2F20'], light: ['Light', '#FAF9F6', '#1D1D1F'] };
   openSheet(`<div class="sh-t"><h2>Text</h2></div>
+    ${isPdf && !textReady(R.book) ? `<p class="note" style="background:var(--s2);padding:12px 14px;border-radius:12px">${ocrMsg(R.book)}</p>` : ''}
     ${isPdf ? `<div class="sec-t">Layout</div><div class="seg" style="margin-bottom:22px"><button data-lay="text" class="${S.layout !== 'original' ? 'on' : ''}">Reflow text</button><button data-lay="original" class="${S.layout === 'original' ? 'on' : ''}">Original pages</button></div>` : ''}
     <div class="sec-t">Theme</div>
     <div class="swatches" style="margin-bottom:22px">${Object.keys(thLbl).map(k => `<button class="sw ${S.theme === k ? 'on' : ''}" data-th="${k}" style="background:${thLbl[k][1]};color:${thLbl[k][2]}"><div>Aa<small>${thLbl[k][0]}</small></div></button>`).join('')}</div>
@@ -680,7 +699,7 @@ function aaSheet() {
     segs('f', 'font'); segs('sp', 'spacing', Number); segs('mg', 'margin');
     $$('[data-th]', sh).forEach(b => b.onclick = () => { S.theme = b.dataset.th; $$('[data-th]', sh).forEach(x => x.classList.toggle('on', x === b)); applyReaderStyle(); saveS(); });
     $$('[data-or]', sh).forEach(b => b.onclick = () => { S.orient = b.dataset.or; $$('[data-or]', sh).forEach(x => x.classList.toggle('on', x === b)); native('setOrientation', S.orient); saveS(); if (!isAndroid) toast('Rotation applies in the Android app'); });
-    $$('[data-lay]', sh).forEach(b => b.onclick = async () => { S.layout = b.dataset.lay; saveS(); closeSheet(); if (S.layout === 'original') await showOriginal(); else await showText(); });
+    $$('[data-lay]', sh).forEach(b => b.onclick = async () => { if (b.dataset.lay === 'text' && !textReady(R.book)) { toast(ocrMsg(R.book)); return; } S.layout = b.dataset.lay; saveS(); closeSheet(); if (S.layout === 'original') await showOriginal(); else await showText(); });
     $('#aJust', sh).onclick = e => { S.justify = !S.justify; e.target.classList.toggle('on', S.justify); relayout(); };
     $('#aAnim', sh).onclick = e => { S.anim = !S.anim; e.target.classList.toggle('on', S.anim); saveS(); };
   });
@@ -773,12 +792,12 @@ function scrollToOrig(i) { const p = $(`#orig .pp[data-i="${i}"]`); if (p) $('#o
 function savePosOrig() {
   const pm = R.content.pageMap; const m = pm && pm[R.origPage];
   if (m) { R.book.pos = { ch: m.ch, w: m.w }; if (!R.book.completed) R.book.progress = (wordsBefore(m.ch) + m.w) / (R.book.words || 1); }
-  if (R.book.scanned && !R.book.completed) R.book.progress = (R.origPage + 1) / R.book.pages;
+  if (!textReady(R.book) && !R.book.completed) R.book.progress = (R.origPage + 1) / R.book.pages;
   clearTimeout(saveT); saveT = setTimeout(() => saveBook(R.book), 600);
 }
 async function showText(silent) {
   if ($('#orig').classList.contains('hidden')) return;
-  if (R.book.scanned) { if (!silent) toast('This PDF has no text layer, so only original pages are available'); return; }
+  if (!textReady(R.book)) { if (!silent) toast(ocrMsg(R.book)); return; }
   $('#orig').classList.add('hidden'); $('#rFoot').classList.remove('hidden');
   const pm = R.content.pageMap; const m = pm && pm[R.origPage];
   if (!silent && m) await renderChapter(m.ch, m.w);
@@ -806,8 +825,8 @@ function modeSheet(after) {
     $$('[data-m]', sh).forEach(b => b.onclick = () => { pick = b.dataset.m; $$('[data-m]', sh).forEach(x => { x.classList.toggle('on', x === b); const ck = $('.ck', x); if (ck) ck.remove(); }); b.insertAdjacentHTML('beforeend', `<div class="ck">${IC.check}</div>`); });
     $('#mGo', sh).onclick = () => {
       S.mode = pick; saveS(); closeSheet();
-      if (pick !== 'manual' && !$('#orig').classList.contains('hidden')) showText(true).then(() => renderChapter(R.ch, R.book.pos.w));
-      setChrome(pick !== 'manual');
+      if (pick !== 'manual' && !$('#orig').classList.contains('hidden') && textReady(R.book)) { S.layout = 'text'; saveS(); showText(); }
+      setChrome(true);
       if (pick !== 'manual') setTimeout(speedSheet, 280);
       if (after) after();
     };
@@ -861,7 +880,8 @@ function wordDelay(w) {
 }
 async function startRun() {
   if (S.mode === 'manual') return;
-  if (!$('#orig').classList.contains('hidden')) { await showText(); }
+  if (!textReady(R.book)) { toast(ocrMsg(R.book)); return; }
+  if (!$('#orig').classList.contains('hidden')) { S.layout = 'text'; saveS(); await showText(); }
   Run.on = true; Run.words = 0; Run.start = Date.now();
   Run.i = curWord(); Run.block = -1;
   setChrome(false); $('#rBottom').classList.add('off');
@@ -892,13 +912,25 @@ function rsvpStep() {
   if (!Run.on) return;
   if (Run.i >= R.spans.length) { advanceChapter().then(ok => { if (ok && Run.on) rsvpStep(); }); return; }
   const w = R.spans[Run.i].textContent;
-  const c = w.replace(/[^\p{L}\p{N}]/gu, ''); const len = c.length;
-  const o = len <= 1 ? 0 : len <= 5 ? 1 : len <= 9 ? 2 : len <= 13 ? 3 : 4;
-  let k = 0, seen = -1; for (; k < w.length; k++) { if (/[\p{L}\p{N}]/u.test(w[k])) seen++; if (seen === o) break; } if (k >= w.length) k = 0;
-  const wd = $('#rsvp .word'); wd.children[0].textContent = w.slice(0, k); wd.children[1].textContent = w[k] || ''; wd.children[2].textContent = w.slice(k + 1);
+  const cl = clusters(w);
+  const letters = cl.filter(x => /[\p{L}\p{N}]/u.test(x)).length;
+  const o = letters <= 1 ? 0 : letters <= 5 ? 1 : letters <= 9 ? 2 : letters <= 13 ? 3 : 4;
+  let k = 0, seen = -1; for (; k < cl.length; k++) { if (/[\p{L}\p{N}]/u.test(cl[k])) seen++; if (seen === o) break; } if (k >= cl.length) k = 0;
+  const wd = $('#rsvp .word'); wd.children[0].textContent = cl.slice(0, k).join(''); wd.children[1].textContent = cl[k] || ''; wd.children[2].textContent = cl.slice(k + 1).join('');
   Run.words++; const d = wordDelay(w); Run.i++;
   if (Run.i % 25 === 0) { R.book.pos = { ch: R.ch, w: Run.i }; savePosQuiet(); }
   Run.t = setTimeout(rsvpStep, d);
+}
+const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+function clusters(w) {
+  const raw = SEG ? Array.from(SEG.segment(w), x => x.segment) : Array.from(w);
+  const out = [];
+  for (const c of raw) {
+    const prev = out[out.length - 1];
+    if (prev && (/[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D\u200D]$/.test(prev) || /^[\p{M}\u200C\u200D]/u.test(c))) out[out.length - 1] = prev + c;
+    else out.push(c);
+  }
+  return out;
 }
 function savePosQuiet() { if (!R.book.completed) R.book.progress = (wordsBefore(R.ch) + Run.i) / (R.book.words || 1); clearTimeout(saveT); saveT = setTimeout(() => saveBook(R.book), 800); updateFootFromRun(); }
 function updateFootFromRun() { const w = wordsBefore(R.ch) + Run.i; $('#footR').textContent = Math.round(w / (R.book.words || 1) * 100) + '%'; }
@@ -1027,13 +1059,145 @@ function renderSettings() {
   $('#tReset', el).onclick = e => { if (!e.target.dataset.c) { e.target.dataset.c = 1; e.target.textContent = 'Tap to confirm'; return; } ST.days = {}; ST.sessions = []; saveST(); toast('Stats reset'); renderSettings(); };
 }
 
+/* ---------- OCR (offline, for scanned PDFs and broken Indic text layers) ---------- */
+function textReady(b) {
+  if (!b) return true;
+  if (b.ocr) return b.ocr.state === 'done' || (b.ocr.state === 'failed' && !b.scanned);
+  return !b.scanned;
+}
+const ocrActive = b => !!(b.ocr && b.ocr.state !== 'done' && b.ocr.state !== 'failed');
+const ocrPct = b => Math.floor(100 * (b.ocr ? b.ocr.done : 0) / Math.max(1, b.pages || 1));
+const ocrMsg = b => ocrActive(b) ? `Preparing clean text from the pages: ${ocrPct(b)}% done. Reflow and speed modes unlock when it finishes. Keep Read.ly open to speed it up.` : 'This PDF has no usable text, so only original pages are available.';
+const OCRK = { worker: null, lang: null, busy: false, lastUi: 0 };
+function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Failed to load ' + src)); document.head.appendChild(s); }); }
+async function blobUrl(path) { const r = await fetch(path); if (!r.ok) throw new Error('Missing ' + path); return URL.createObjectURL(await r.blob()); }
+function simdOK() { try { return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])); } catch (e) { return false; } }
+function kv(op, key, val) {
+  return new Promise((res, rej) => {
+    const q = indexedDB.open('keyval-store'); q.onupgradeneeded = () => q.result.createObjectStore('keyval');
+    q.onsuccess = () => { const d = q.result; const t = d.transaction('keyval', op === 'get' ? 'readonly' : 'readwrite'); const st = t.objectStore('keyval'); const r = op === 'get' ? st.get(key) : st.put(val, key); t.oncomplete = () => { d.close(); res(r.result); }; t.onerror = () => { d.close(); rej(t.error); }; };
+    q.onerror = () => rej(q.error);
+  });
+}
+async function seedLang(l) {
+  if (await kv('get', `./${l}.traineddata`)) return;
+  if (typeof DecompressionStream === 'undefined') return;
+  const r = await fetch(`lib/ocr/${l}.traineddata.gz`); if (!r.ok) throw new Error('Missing language data');
+  const buf = new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  await kv('set', `./${l}.traineddata`, buf);
+}
+async function getOcr(lang) {
+  if (OCRK.worker && OCRK.lang === lang) return OCRK.worker;
+  if (OCRK.worker) { try { await OCRK.worker.terminate(); } catch (e) { } OCRK.worker = null; }
+  await loadScript('lib/ocr/tesseract.min.js');
+  for (const l of lang.split('+')) { try { await seedLang(l); } catch (e) { console.warn(e); } }
+  const wp = await blobUrl('lib/ocr/worker.min.js');
+  const core = await blobUrl('lib/ocr/' + (simdOK() ? 'tesseract-core-simd-lstm.wasm.js' : 'tesseract-core-lstm.wasm.js'));
+  OCRK.worker = await Tesseract.createWorker(lang, 1, { workerPath: wp, corePath: core + '#core.js', langPath: location.origin + '/lib/ocr', gzip: true, workerBlobURL: false });
+  OCRK.lang = lang; return OCRK.worker;
+}
+function ocrParas(text) {
+  const out = [];
+  for (const block of text.split(/\n\s*\n/)) {
+    const lines = block.split('\n').map(l => l.trim()).filter(l => l && !/^[\s\d०-९.,\-–—|•*]+$/.test(l));
+    if (!lines.length) continue;
+    let t = lines[0];
+    for (let i = 1; i < lines.length; i++) {
+      const l = lines[i];
+      if (/[a-z]-$/.test(t) && /^[a-z]/.test(l)) t = t.slice(0, -1) + l;
+      else if (/[-–—]$/.test(t)) t += l;
+      else t += ' ' + l;
+    }
+    if (t.replace(/[^\p{L}]/gu, '').length >= 2) out.push({ t, head: false });
+  }
+  return out;
+}
+async function renderForOcr(pdf, i) {
+  const pg = await pdf.getPage(i + 1); const v0 = pg.getViewport({ scale: 1 });
+  const v = pg.getViewport({ scale: Math.min(3, 1300 / v0.width) });
+  const c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext: x, viewport: v }).promise; pg.cleanup();
+  return c;
+}
+function ocrUi() {
+  if (Date.now() - OCRK.lastUi < 4000) return; OCRK.lastUi = Date.now();
+  if (!R.open && tab === 'library' && !$('#sheet').classList.contains('on')) renderLibrary();
+}
+async function ocrPump() {
+  if (OCRK.busy) return; OCRK.busy = true;
+  try { for (;;) { const b = books.find(ocrActive); if (!b) break; await ocrBook(b); } }
+  finally { OCRK.busy = false; if (OCRK.worker) { try { await OCRK.worker.terminate(); } catch (e) { } OCRK.worker = null; OCRK.lang = null; } }
+}
+async function ocrBook(b) {
+  let pdf = null;
+  try {
+    pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await getData(b)), isEvalSupported: false }).promise;
+    const n = pdf.numPages; b.pages = n;
+    if (!b.ocr.lang) {
+      const w = await getOcr('mar'); const r = await w.recognize(await renderForOcr(pdf, Math.min(n - 1, Math.floor(n / 3))));
+      const letters = (r.data.text.match(/\p{L}/gu) || []).length, deva = (r.data.text.match(/[ऀ-ॿ]/g) || []).length;
+      b.ocr.lang = letters && deva / letters > 0.5 ? 'mar' : 'eng'; await saveBook(b);
+    }
+    const w = await getOcr(b.ocr.lang);
+    b.ocr.state = 'running';
+    for (let p = b.ocr.done; p < n; p++) {
+      while (Run.on || document.hidden) await sleep(1500);
+      if (!books.includes(b)) return;
+      const r = await w.recognize(await renderForOcr(pdf, p));
+      await DB.put('ocr', `${b.id}:${p}`, r.data.confidence < 30 ? [] : ocrParas(r.data.text));
+      b.ocr.done = p + 1; await saveBook(b); ocrUi();
+      await sleep(30);
+    }
+    await rebuildFromOcr(b, n);
+  } catch (e) {
+    console.error('OCR', e);
+    b.ocr.fail = (b.ocr.fail || 0) + 1;
+    if (b.ocr.fail >= 3) { b.ocr.state = 'failed'; toast(`Couldn't prepare text for "${b.title}"`); }
+    await saveBook(b); await sleep(2000);
+  } finally { if (pdf) pdf.destroy(); }
+}
+async function rebuildFromOcr(b, n) {
+  const old = await DB.get('content', b.id); if (!old) return;
+  const opm = old.pageMap || [];
+  const ranges = old.chapters.map((c, ch) => { let a = -1, z = -1; opm.forEach((m, p) => { if (m && m.ch === ch) { if (a < 0) a = p; z = p; } }); return { a, b: z + 1, t: c.title }; }).filter(r => r.a >= 0);
+  if (!ranges.length) for (let p = 0; p < n; p += 10) ranges.push({ a: p, b: Math.min(n, p + 10), t: `Pages ${p + 1}–${Math.min(n, p + 10)}` });
+  const pages = []; for (let p = 0; p < n; p++) pages.push((await DB.get('ocr', `${b.id}:${p}`)) || []);
+  const built = buildPdfChapters(ranges, pages);
+  let page = 0; const pos = b.pos || { ch: 0, w: 0 };
+  opm.forEach((m, p) => { if (m && (m.ch < pos.ch || (m.ch === pos.ch && m.w <= pos.w))) page = p; });
+  if (R.open && R.book === b && !$('#orig').classList.contains('hidden')) page = R.origPage;
+  b.pos = built.pageMap[page] || { ch: 0, w: 0 };
+  b.chWords = built.chapters.map(c => c.words); b.words = b.chWords.reduce((x, y) => x + y, 0);
+  b.ocr.state = 'done'; b.scanned = false;
+  const content = { chapters: built.chapters, toc: built.toc, pageMap: built.pageMap };
+  await DB.put('content', b.id, content); await saveBook(b);
+  for (let p = 0; p < n; p++) DB.del('ocr', `${b.id}:${p}`).catch(() => { });
+  if (R.open && R.book === b) { R.content = content; if ($('#orig').classList.contains('hidden')) await renderChapter(b.pos.ch, b.pos.w); }
+  toast(`Text ready for "${b.title}". Speed modes are on.`);
+  OCRK.lastUi = 0; ocrUi();
+}
+
 /* ---------- boot ---------- */
 (async function boot() {
   try { await DB.open(); } catch (e) { toast('Storage unavailable'); return; }
   books = (await DB.all('books')) || [];
   for (const b of books) { const c = await DB.get('covers', b.id); if (c) covers[b.id] = c; }
   native('setOrientation', S.orient); native('setBarColor', '#0E0E10');
+  for (const b of books) {
+    if (b.ext === 'pdf' && !b.ocrChecked) {
+      b.ocrChecked = true;
+      try {
+        const c = await DB.get('content', b.id);
+        const txt = c ? c.chapters.map(x => x.html.replace(/<[^>]+>/g, ' ')).join(' ') : '';
+        const deva = (txt.match(/[\u0900-\u097F]/g) || []).length;
+        if (b.scanned || brokenIndic(txt)) b.ocr = { state: 'pending', done: 0, lang: deva > 50 ? 'mar' : null };
+      } catch (e) { }
+      await saveBook(b);
+    }
+  }
   showTab('library');
+  setTimeout(ocrPump, 1500);
   const p = native('ready');
   if (p) { try { JSON.parse(p).forEach(o => window.__imported(o)); } catch (e) { } }
 })();

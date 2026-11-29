@@ -8,8 +8,8 @@ android {
         applicationId 'ly.read.app'
         minSdk 26
         targetSdk 34
-        versionCode 10
-        versionName '1.0'
+        versionCode 11
+        versionName '1.1'
     }
 
     signingConfigs {
@@ -35,6 +35,6 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    androidResources { noCompress 'js', 'html', 'woff2' }
+    androidResources { noCompress 'html', 'woff2', 'gz' }
     dependenciesInfo { includeInApk false; includeInBundle false }
 }
