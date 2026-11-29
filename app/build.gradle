@@ -1,0 +1,40 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'ly.read.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'ly.read.app'
+        minSdk 26
+        targetSdk 34
+        versionCode 10
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('readly.jks')
+            storePassword 'rdlyStore2026'
+            keyAlias 'readly'
+            keyPassword 'rdlyStore2026'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    androidResources { noCompress 'js', 'html', 'woff2' }
+    dependenciesInfo { includeInApk false; includeInBundle false }
+}
