@@ -1,6 +1,6 @@
 /* Read.ly v1.0 — reading app UI */
 'use strict';
-const VERSION = '1.1.1';
+const VERSION = '1.2';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const isAndroid = typeof window.Android !== 'undefined';
@@ -184,6 +184,7 @@ async function removeBook(b) {
   books = books.filter(x => x.id !== b.id);
   await DB.del('books', b.id); await DB.del('content', b.id); await DB.del('covers', b.id); await DB.del('files', b.id).catch(() => { });
   delete covers[b.id];
+  if (OCRN[b.id]) { native('ocrCancel'); const j = OCRN[b.id]; delete OCRN[b.id]; j.resolve('cancelled'); }
   for (let p = 0; p < (b.pages || 0); p++) DB.del('ocr', `${b.id}:${p}`).catch(() => { });
   if (b.file) native('deleteBook', b.file);
   renderLibrary(); toast('Removed from library');
@@ -882,7 +883,7 @@ async function startRun() {
   if (S.mode === 'manual') return;
   if (!textReady(R.book)) { toast(ocrMsg(R.book)); return; }
   if (!$('#orig').classList.contains('hidden')) { S.layout = 'text'; saveS(); await showText(); }
-  Run.on = true; Run.words = 0; Run.start = Date.now();
+  Run.on = true; Run.words = 0; Run.start = Date.now(); native('ocrPause', true);
   Run.i = curWord(); Run.block = -1;
   setChrome(false); $('#rBottom').classList.add('off');
   native('keepScreenOn', true);
@@ -893,7 +894,7 @@ async function startRun() {
 }
 function stopRun(silent) {
   if (!Run.on) return;
-  Run.on = false; clearTimeout(Run.t);
+  Run.on = false; clearTimeout(Run.t); native('ocrPause', false);
   const ab = $('#autoBar'); ab.style.transition = 'none'; ab.style.width = '0';
   $('#dot').classList.add('hidden'); flow.classList.remove('dim');
   $$('w.cur, w.lit', flow).forEach(w => w.classList.remove('cur', 'lit'));
@@ -1067,7 +1068,7 @@ function textReady(b) {
 }
 const ocrActive = b => !!(b.ocr && b.ocr.state !== 'done' && b.ocr.state !== 'failed');
 const ocrPct = b => Math.floor(100 * (b.ocr ? b.ocr.done : 0) / Math.max(1, b.pages || 1));
-const ocrMsg = b => ocrActive(b) ? `Preparing clean text from the pages: ${ocrPct(b)}% done. Reflow and speed modes unlock when it finishes. Keep Read.ly open to speed it up.` : 'This PDF has no usable text, so only original pages are available.';
+const ocrMsg = b => ocrActive(b) ? `Preparing text: ${ocrPct(b)}%. Speed modes unlock when it's done.` : 'This PDF has no usable text, so only original pages are available.';
 const OCRK = { worker: null, lang: null, busy: false, lastUi: 0 };
 function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Failed to load ' + src)); document.head.appendChild(s); }); }
 async function blobUrl(path) { const r = await fetch(path); if (!r.ok) throw new Error('Missing ' + path); return URL.createObjectURL(await r.blob()); }
@@ -1127,7 +1128,88 @@ async function ocrPump() {
   try { for (;;) { const b = books.find(ocrActive); if (!b) break; await ocrBook(b); } }
   finally { OCRK.busy = false; if (OCRK.worker) { try { await OCRK.worker.terminate(); } catch (e) { } OCRK.worker = null; OCRK.lang = null; } }
 }
+/* native ML Kit path (Android) */
+const OCRN = {};
+const hasNativeOcr = () => isAndroid && typeof window.Android.ocrStart === 'function';
+function linesToParas(o) {
+  if (!o || !o.lines) return [];
+  let L = o.lines.map(x => ({ ...x, t: (x.t || '').replace(/\s+/g, ' ').trim() }))
+    .filter(x => x.t && !/^[\s\d०-९.,\-–—|•*()]+$/.test(x.t));
+  if (!L.length) return [];
+  L.sort((a, b) => (Math.abs(a.top - b.top) < (a.b - a.top) * 0.5 ? a.l - b.l : a.top - b.top));
+  const hs = L.map(x => x.b - x.top).sort((a, b) => a - b), h = hs[Math.floor(hs.length / 2)] || 20;
+  const ls = L.map(x => x.l).sort((a, b) => a - b), minL = ls[Math.floor(ls.length * 0.1)];
+  const rs = L.map(x => x.r).sort((a, b) => a - b), maxR = rs[Math.floor(rs.length * 0.9)];
+  const span = Math.max(1, maxR - minL);
+  const out = []; let p = null, prev = null;
+  for (const x of L) {
+    let brk = !p;
+    if (!brk) {
+      const gap = x.top - prev.b;
+      if (gap > h * 0.9) brk = true;
+      else if (x.l - minL > h * 0.7 && x.l - minL < span * 0.4) brk = true;
+      else if (prev.r < maxR - span * 0.18 && /[.!?:"”’)।]$/.test(prev.t)) brk = true;
+    }
+    if (brk) { p = { t: x.t, head: false }; out.push(p); }
+    else if (/[a-z]-$/.test(p.t) && /^[a-z]/.test(x.t)) p.t = p.t.slice(0, -1) + x.t;
+    else if (/[-–—]$/.test(p.t)) p.t += x.t;
+    else p.t += ' ' + x.t;
+    prev = x;
+  }
+  return out.filter(q => q.t.replace(/[^\p{L}]/gu, '').length >= 2);
+}
+window.__ocrPage = (job, p, json) => {
+  const j = OCRN[job]; if (!j) return;
+  j.chain = j.chain.then(async () => {
+    let o = null; try { o = JSON.parse(json); } catch (e) { }
+    await DB.put('ocr', `${job}:${p}`, linesToParas(o));
+    j.b.ocr.done = p + 1; j.b.ocr.state = 'running'; await saveBook(j.b); ocrUi();
+  });
+};
+window.__ocrDone = (job, n, lang) => {
+  const j = OCRN[job]; if (!j) return;
+  j.chain = j.chain.then(async () => { delete OCRN[job]; j.b.ocr.lang = lang; j.b.pages = n; await rebuildFromOcr(j.b, n); j.resolve('ok'); });
+};
+window.__ocrError = (job, msg) => {
+  const j = OCRN[job]; if (!j) return;
+  j.chain = j.chain.then(() => { delete OCRN[job]; j.resolve('error:' + msg); });
+};
+function ocrBookNative(b) {
+  return new Promise(resolve => {
+    OCRN[b.id] = { b, resolve, chain: Promise.resolve() };
+    native('ocrStart', b.file, b.ocr.done || 0, b.ocr.lang || 'auto', b.id);
+  });
+}
+const ocrImgWait = {};
+window.__ocrImg = (job, p, json) => { const k = job + ':' + p; const f = ocrImgWait[k]; if (f) { delete ocrImgWait[k]; f(json); } };
+async function ocrBookViaImages(b) {
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await getData(b)), isEvalSupported: false }).promise;
+  try {
+    const n = pdf.numPages; b.pages = n; b.ocr.lang = b.ocr.lang || 'mar';
+    for (let p = b.ocr.done || 0; p < n; p++) {
+      while (Run.on || document.hidden) await sleep(1500);
+      if (!books.includes(b) || !b.ocr) return;
+      const c = await renderForOcr(pdf, p);
+      const json = await new Promise(res => { ocrImgWait[b.id + ':' + p] = res; native('ocrImage', b.id, p, c.toDataURL('image/jpeg', 0.88), b.ocr.lang); });
+      let o = null; try { o = JSON.parse(json); } catch (e) { }
+      await DB.put('ocr', `${b.id}:${p}`, linesToParas(o));
+      b.ocr.done = p + 1; b.ocr.state = 'running'; await saveBook(b); ocrUi();
+    }
+    await rebuildFromOcr(b, n);
+  } finally { pdf.destroy(); }
+}
+
 async function ocrBook(b) {
+  if (hasNativeOcr() && b.file) {
+    b.ocr.state = 'running'; await saveBook(b);
+    const r = await ocrBookNative(b);
+    if (r === 'ok') return;
+    console.warn('Native OCR failed, using image path', r);
+    try { await ocrBookViaImages(b); return; } catch (e) { console.error(e); b.ocr.fail = (b.ocr.fail || 0) + 1; if (b.ocr.fail >= 3) { b.ocr.state = 'failed'; toast(`Couldn't prepare text for "${b.title}"`); } await saveBook(b); await sleep(2000); return; }
+  }
+  return ocrBookJs(b);
+}
+async function ocrBookJs(b) {
   let pdf = null;
   try {
     pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await getData(b)), isEvalSupported: false }).promise;

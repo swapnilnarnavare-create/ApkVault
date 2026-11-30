@@ -4,7 +4,13 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.pdf.PdfRenderer;
+import android.os.ParcelFileDescriptor;
+import android.util.Base64;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,6 +28,14 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -33,8 +47,10 @@ import java.io.OutputStream;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/** Read.ly v1.0 — a thin WebView shell: serves the reader UI and imported books, handles import and orientation. */
+/** Read.ly v1.2 — a thin WebView shell: serves the reader UI and imported books, handles import and orientation. */
 public class MainActivity extends Activity {
     private static final String HOST = "app.readly";
     private static final int PICK = 41;
@@ -44,6 +60,109 @@ public class MainActivity extends Activity {
     private final JSONArray pending = new JSONArray();
     private boolean pageReady = false;
     private boolean immersive = false;
+
+    // on-device OCR (ML Kit) for PDFs with a broken or missing text layer
+    private final ExecutorService ocrExec = Executors.newSingleThreadExecutor();
+    private volatile String ocrJob = null;
+    private volatile boolean ocrPaused = false;
+    private volatile boolean actPaused = false;
+    private TextRecognizer devaRec, latinRec;
+
+    private synchronized TextRecognizer recognizer(String lang) {
+        if ("eng".equals(lang)) {
+            if (latinRec == null) latinRec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+            return latinRec;
+        }
+        if (devaRec == null) devaRec = TextRecognition.getClient(new DevanagariTextRecognizerOptions.Builder().build());
+        return devaRec;
+    }
+
+    private String recognize(Bitmap bmp, String lang) throws Exception {
+        Text t = Tasks.await(recognizer(lang).process(InputImage.fromBitmap(bmp, 0)));
+        JSONObject o = new JSONObject();
+        o.put("w", bmp.getWidth());
+        o.put("h", bmp.getHeight());
+        JSONArray ls = new JSONArray();
+        for (Text.TextBlock b : t.getTextBlocks()) {
+            for (Text.Line l : b.getLines()) {
+                Rect r = l.getBoundingBox();
+                if (r == null) continue;
+                JSONObject x = new JSONObject();
+                x.put("t", l.getText());
+                x.put("l", r.left);
+                x.put("top", r.top);
+                x.put("r", r.right);
+                x.put("b", r.bottom);
+                ls.put(x);
+            }
+        }
+        o.put("lines", ls);
+        return o.toString();
+    }
+
+    private static Bitmap renderPage(PdfRenderer pr, int i) {
+        PdfRenderer.Page pg = pr.openPage(i);
+        int w = 1400;
+        int h = (int) ((long) w * pg.getHeight() / Math.max(1, pg.getWidth()));
+        h = Math.max(200, Math.min(h, 4200));
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        bmp.eraseColor(Color.WHITE);
+        pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+        pg.close();
+        return bmp;
+    }
+
+    private static double devaRatio(String json) {
+        int deva = 0, letters = 0;
+        try {
+            JSONArray ls = new JSONObject(json).getJSONArray("lines");
+            for (int i = 0; i < ls.length(); i++) {
+                String t = ls.getJSONObject(i).getString("t");
+                for (int k = 0; k < t.length(); k++) {
+                    char c = t.charAt(k);
+                    if (c >= 0x0900 && c <= 0x097F) { deva++; letters++; }
+                    else if (Character.isLetter(c)) letters++;
+                }
+            }
+        } catch (Exception ignored) { }
+        return letters == 0 ? 1 : (double) deva / letters;
+    }
+
+    private void startOcr(final String file, final int from, final String lang, final String job) {
+        ocrJob = job;
+        ocrExec.execute(() -> {
+            ParcelFileDescriptor fd = null;
+            PdfRenderer pr = null;
+            String q = JSONObject.quote(job);
+            try {
+                File f = new File(booksDir(), new File(file).getName());
+                fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+                pr = new PdfRenderer(fd);
+                int n = pr.getPageCount();
+                String lg = lang;
+                if (!"mar".equals(lg) && !"eng".equals(lg)) {
+                    Bitmap b = renderPage(pr, Math.min(n - 1, n / 3));
+                    String j = recognize(b, "mar");
+                    b.recycle();
+                    lg = devaRatio(j) > 0.5 ? "mar" : "eng";
+                }
+                for (int i = Math.max(0, from); i < n; i++) {
+                    while ((ocrPaused || actPaused) && job.equals(ocrJob)) Thread.sleep(400);
+                    if (!job.equals(ocrJob)) return;
+                    Bitmap b = renderPage(pr, i);
+                    String j = recognize(b, lg);
+                    b.recycle();
+                    js("window.__ocrPage&&window.__ocrPage(" + q + "," + i + "," + JSONObject.quote(j) + ")");
+                }
+                js("window.__ocrDone&&window.__ocrDone(" + q + "," + n + "," + JSONObject.quote(lg) + ")");
+            } catch (Throwable e) {
+                js("window.__ocrError&&window.__ocrError(" + q + "," + JSONObject.quote(String.valueOf(e)) + ")");
+            } finally {
+                try { if (pr != null) pr.close(); } catch (Exception ignored) { }
+                try { if (fd != null) fd.close(); } catch (Exception ignored) { }
+            }
+        });
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -247,6 +366,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        actPaused = true;
         if (web != null) {
             web.evaluateJavascript("window.__flush&&window.__flush()", null);
             web.onPause();
@@ -257,6 +377,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        actPaused = false;
         if (web != null) {
             web.onResume();
             web.evaluateJavascript("window.__resume&&window.__resume()", null);
@@ -265,6 +386,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        ocrJob = null;
+        ocrExec.shutdownNow();
         if (web != null) {
             web.destroy();
             web = null;
@@ -343,7 +466,43 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() {
-            return "1.0";
+            return "1.2";
+        }
+
+        @JavascriptInterface
+        public boolean hasOcr() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void ocrStart(String file, int from, String lang, String job) {
+            startOcr(file, from, lang, job);
+        }
+
+        @JavascriptInterface
+        public void ocrCancel() {
+            ocrJob = null;
+        }
+
+        @JavascriptInterface
+        public void ocrPause(boolean on) {
+            ocrPaused = on;
+        }
+
+        @JavascriptInterface
+        public void ocrImage(final String job, final int page, final String dataUrl, final String lang) {
+            ocrExec.execute(() -> {
+                String q = JSONObject.quote(job);
+                try {
+                    byte[] d = Base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1), Base64.DEFAULT);
+                    Bitmap b = BitmapFactory.decodeByteArray(d, 0, d.length);
+                    String j = recognize(b, lang);
+                    b.recycle();
+                    js("window.__ocrImg&&window.__ocrImg(" + q + "," + page + "," + JSONObject.quote(j) + ")");
+                } catch (Throwable e) {
+                    js("window.__ocrImg&&window.__ocrImg(" + q + "," + page + ",null)");
+                }
+            });
         }
     }
 }
