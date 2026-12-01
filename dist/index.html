@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#fafafa">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Discuss.TM v3.0</title>
+<title>Discuss.TM v3.1</title>
 <style>
 :root{--bg:#fafafa;--panel:#fff;--ink:#111;--inv:#fff;--muted:#8a8a8a;--line:rgba(0,0,0,.09);--soft:rgba(0,0,0,.05);--shadow:0 4px 20px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.06)}
 body.dark{--bg:#121212;--panel:#1e1e1e;--ink:#f1f1f1;--inv:#121212;--muted:#8d8d8d;--line:rgba(255,255,255,.1);--soft:rgba(255,255,255,.07);--shadow:0 4px 20px rgba(0,0,0,.5)}
@@ -69,6 +69,23 @@ body.hidebar .handle{display:grid}
 .chip{border-radius:10px;padding:7px 13px;font-size:14px;font-weight:600}
 .chip.on{background:var(--ink);color:var(--inv)}
 .red{color:#e5383b}
+.inl{display:flex;align-items:center;gap:2px}
+.inl:empty{display:none}
+.inl .row{flex-wrap:nowrap;gap:3px}
+.inl .row+.row{margin:0 0 0 4px;padding-left:6px;border-left:1px solid var(--line)}
+.inl .sw{width:24px;height:24px;margin:0 2px}
+.inl .sw.on{outline-offset:1.5px}
+.inl .wd{width:32px;height:32px}
+.inl .wd span{width:18px}
+.inl .chip{padding:6px 9px;font-size:13px;white-space:nowrap}
+.inl .ib{width:34px;height:34px}
+.inl .lbl{margin:0 6px;white-space:nowrap}
+.zoomg{display:flex;align-items:center;gap:1px;margin:0 6px;flex:none}
+.zoomg .ib{width:30px;height:30px}
+#zr{width:90px;accent-color:var(--ink);cursor:pointer}
+#z-lbl{min-width:46px;font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;padding:6px 4px;border-radius:8px}
+#z-lbl:hover{background:var(--soft)}
+@media(max-width:760px){.zoomg{display:none}}
 textarea#ed{position:fixed;border:0;outline:0;background:transparent;resize:none;overflow:hidden;padding:0;margin:0;z-index:5;font-family:inherit;display:none;-webkit-user-select:text;user-select:text;word-break:break-word}
 
 /* ---------- sheets, dialogs ---------- */
@@ -127,7 +144,9 @@ textarea#ed{position:fixed;border:0;outline:0;background:transparent;resize:none
       <button class="ib" data-tool="shape" aria-label="Shapes"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="10.5" width="9" height="9" rx="1.5"/><circle cx="16" cy="8" r="4.5"/></svg><i class="ind"></i></button>
       <button class="ib" data-tool="note" aria-label="Sticky note"><svg class="i" viewBox="0 0 24 24"><path d="M4 4h16v10l-6 6H4z"/><path d="M14 20v-6h6"/></svg><i class="ind"></i></button>
       <button class="ib" data-tool="text" aria-label="Text"><svg class="i" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg></button>
-      <button class="ib" id="cap" aria-label="Capture screen to new board" title="Capture screen (Ctrl+Shift+D)"><svg class="i" viewBox="0 0 24 24"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg></button>
+      <button class="ib" id="cap" aria-label="Add snapshot below" title="Add screen snapshot below (Ctrl+Alt+S)"><svg class="i" viewBox="0 0 24 24"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg></button>
+      <span class="sep"></span>
+      <div class="inl" id="g-opts"></div>
       <span class="sep"></span>
       <button class="ib" id="hide" aria-label="Hide toolbar"><svg class="i" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
      </div>
@@ -135,12 +154,14 @@ textarea#ed{position:fixed;border:0;outline:0;background:transparent;resize:none
       <button class="ib" id="s-done" aria-label="Done"><svg class="i" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
       <span class="sep"></span>
       <button class="ib" id="s-edit" aria-label="Edit text"><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
-      <button class="ib" id="s-style" aria-label="Style"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle id="s-dot" cx="12" cy="12" r="3.5" style="fill:currentColor;stroke:none"/></svg></button>
       <button class="ib" id="s-dup" aria-label="Duplicate"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
       <button class="ib" id="s-front" aria-label="Bring to front"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5" opacity=".45"/></svg></button>
       <button class="ib red" id="s-del" aria-label="Delete"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>
+      <span class="sep"></span>
+      <div class="inl" id="g-selopts"></div>
      </div>
     </div>
+    <div class="zoomg"><input type="range" id="zr" min="0" max="1000" aria-label="Zoom"><button id="z-lbl" title="Click: 100% · Double-click: fit">100%</button></div>
     <button class="ib" id="undo" aria-label="Undo"><svg class="i" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
     <button class="ib" id="redo" aria-label="Redo"><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
     <button class="ib" id="menu" aria-label="Board menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>
@@ -158,7 +179,7 @@ textarea#ed{position:fixed;border:0;outline:0;background:transparent;resize:none
 
 <script>
 'use strict';
-const APP='Discuss.TM',VERSION='3.0';
+const APP='Discuss.TM',VERSION='3.1';
 const $=s=>document.querySelector(s);
 const FONT='-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
 const cv=$('#c'),ctx=cv.getContext('2d',{alpha:false});
@@ -308,6 +329,7 @@ function render(){
   if(so){const r=bounds(so),p=6/cam.s;ctx.strokeStyle=prefs.dark?'#fff':'#111';ctx.lineWidth=1.5/cam.s;ctx.setLineDash([6/cam.s,4/cam.s]);ctx.strokeRect(r.x-p,r.y-p,r.w+2*p,r.h+2*p);ctx.setLineDash([])}
   if(erPos&&tool==='eraser'){ctx.setTransform(dpr,0,0,dpr,0,0);ctx.beginPath();ctx.arc(erPos.x,erPos.y,12,0,6.2832);ctx.lineWidth=1.5;ctx.strokeStyle=prefs.dark?'#fff':'#333';ctx.stroke()}
   if(editing)placeEditor();
+  updZoomUI();
 }
 function resize(){if(!cur)return;dpr=Math.min(window.devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);cv.style.width=W+'px';cv.style.height=H+'px';dirty()}
 
@@ -347,7 +369,7 @@ cv.addEventListener('pointerdown',e=>{
   if(ptrs.size===2){cancelAct();startPinch();dirty();return}
   if(ptrs.size>2)return;
   const w=wp(e);
-  if(e.button===1||spaceDown){act={k:'pan',lx:e.clientX,ly:e.clientY};return}
+  if(e.button===1||e.button===2||spaceDown){act={k:'pan',lx:e.clientX,ly:e.clientY};cv.style.cursor='grabbing';return}
   switch(tool){
     case 'pen':case 'hl':{const s=tool==='pen'?S.pen:S.hl;freezeBase();const o={id:nextId++,t:'stroke',c:s.c,w:s.w,p:[w.x,w.y]};if(tool==='hl')o.hl=1;objs.push(o);act={k:'draw',o};break}
     case 'shape':{const s=S.shape;freezeBase();const o={id:nextId++,t:s.k,c:s.c,w:s.w,x1:w.x,y1:w.y,x2:w.x,y2:w.y};if(s.fill&&['rect','ellipse','tri'].includes(s.k))o.fill=1;objs.push(o);act={k:'shape',o};break}
@@ -394,14 +416,26 @@ function pointerUp(e){
       objs.push(o);setTool('select');startEdit(o,true);break}
     case 'edit':startEdit(a.o,false);break;
     case 'move':if(a.moved)pushOp({k:'mod',id:a.o.id,b:a.b,a:ser(a.o)});break;
-    case 'pan':saveSoon();break;
+    case 'pan':saveSoon();cv.style.cursor=tool==='select'?'default':tool==='text'?'text':'crosshair';break;
   }
   updSel();dirty();
 }
 cv.addEventListener('pointerup',pointerUp);
 cv.addEventListener('pointercancel',pointerUp);
 cv.addEventListener('pointerleave',()=>{if(tool==='eraser'&&!act){erPos=null;dirty()}});
-cv.addEventListener('wheel',e=>{e.preventDefault();if(e.ctrlKey||e.metaKey)zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*.01));else{cam.x-=e.deltaX;cam.y-=e.deltaY;dirty();saveSoon()}},{passive:false});
+/* mouse wheel = zoom at cursor; touchpad two-finger scroll = pan; pinch / Ctrl+wheel = zoom; Shift+wheel = pan sideways */
+cv.addEventListener('wheel',e=>{e.preventDefault();
+  const dy=e.deltaMode===1?e.deltaY*33:e.deltaMode===2?e.deltaY*400:e.deltaY;
+  const touchpad=!e.ctrlKey&&e.deltaMode===0&&(e.deltaX!==0||(Math.abs(e.deltaY)<50&&!Number.isInteger(e.deltaY)));
+  if(e.shiftKey&&!e.ctrlKey){cam.x-=dy||e.deltaX;dirty();saveSoon()}
+  else if(touchpad){cam.x-=e.deltaX;cam.y-=e.deltaY;dirty();saveSoon()}
+  else zoomAt(e.clientX,e.clientY,Math.exp(-clamp(dy,-300,300)*(e.ctrlKey?.01:.0018)))},{passive:false});
+const ZMIN=.1,ZMAX=8,zr=$('#zr');
+const s2v=v=>Math.round(1000*Math.log(v/ZMIN)/Math.log(ZMAX/ZMIN)),v2s=v=>ZMIN*Math.pow(ZMAX/ZMIN,v/1000);
+zr.addEventListener('input',()=>zoomAt(W/2,H/2,v2s(+zr.value)/cam.s));
+zr.addEventListener('change',()=>zr.blur());
+$('#z-lbl').onclick=()=>zoomAt(W/2,H/2,1/cam.s);$('#z-lbl').ondblclick=()=>fit();
+function updZoomUI(){if(document.activeElement!==zr)zr.value=s2v(cam.s);$('#z-lbl').textContent=Math.round(cam.s*100)+'%'}
 cv.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('gesturestart',e=>e.preventDefault());
 function eraseAt(w){const r=12/cam.s;let hitAny=false;
@@ -410,46 +444,49 @@ function eraseAt(w){const r=12/cam.s;let hitAny=false;
 
 /* ================= tools & popovers ================= */
 const OPTS={pen:1,hl:1,shape:1,note:1,text:1};
-function setTool(t){tool=t;if(t!=='select'){selId=null;updSel()}if(t!=='eraser')erPos=null;cv.style.cursor=t==='select'?'default':t==='text'?'text':'crosshair';updTools();dirty()}
+function setTool(t){tool=t;renderRibbon();if(t!=='select'){selId=null;updSel()}if(t!=='eraser')erPos=null;cv.style.cursor=t==='select'?'default':t==='text'?'text':'crosshair';updTools();dirty()}
 function updTools(){document.querySelectorAll('[data-tool]').forEach(b=>{const t=b.dataset.tool;b.classList.toggle('on',t===tool);const i=b.querySelector('.ind');
   if(i)i.style.background=col(t==='pen'?S.pen.c:t==='hl'?S.hl.c:t==='shape'?S.shape.c:S.note.c)})}
 document.querySelectorAll('[data-tool]').forEach(b=>b.addEventListener('click',()=>{const t=b.dataset.tool;commitEdit();
-  if(t===tool&&OPTS[t])popKind===t?closePop():openPop(t);else{closePop();setTool(t)}}));
+  closePop();if(t!==tool)setTool(t)}));
 const SHAPE_ICONS={rect:'<rect x="4" y="6" width="16" height="12" rx="1.5"/>',ellipse:'<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>',tri:'<path d="M12 4.5l8.5 14.5h-17z"/>',line:'<path d="M5 19L19 5"/>',arrow:'<path d="M5 19L19 5"/><path d="M11 5h8v8"/>'};
 function el(tag,cls,html){const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e}
-function openPop(kind){
-  const p=$('#pop');p.innerHTML='';p.className='pop'+(kind==='sel'?' sel':'');popKind=kind;
-  const re=()=>{updTools();savePrefs();openPop(kind)};
+function fillOpts(p,kind,re){
+  p.innerHTML='';
   const row=()=>p.appendChild(el('div','row'));
-  const swatches=(list,curC,on)=>{const r=row();for(const c of list){const b=el('button','sw'+(c===curC?' on':''));b.style.background=col(c);b.onclick=()=>{on(c);re()};r.appendChild(b)}};
-  const widths=(list,curW,on)=>{const r=row();for(const w of list){const b=el('button','wd'+(w===curW?' on':''),`<span style="height:${clamp(w*.7,2,18)}px"></span>`);b.onclick=()=>{on(w);re()};r.appendChild(b)}};
+  const swatches=(list,curC,on)=>{const r=row();for(const c of list){const b=el('button','sw'+(c===curC?' on':''));b.style.background=col(c);b.title=c==='ink'?'Ink':c;b.onclick=()=>{on(c);re()};r.appendChild(b)}};
+  const widths=(list,curW,on)=>{const r=row();for(const w of list){const b=el('button','wd'+(w===curW?' on':''),`<span style="height:${clamp(w*.6,2,14)}px"></span>`);b.title='Size '+w;b.onclick=()=>{on(w);re()};r.appendChild(b)}};
   const chips=(list,curV,on)=>{const r=row();for(const [v,n] of list){const b=el('button','chip'+(v===curV?' on':''),n);b.onclick=()=>{on(v);re()};r.appendChild(b)}};
+  const fillBtn=(on0,on)=>{const r=row();const b=el('button','ib'+(on0?' on':''),'<svg class="i" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" style="fill:currentColor;fill-opacity:.35"/></svg>');b.title=on0?'Filled':'Outline';b.onclick=()=>{on(!on0);re()};r.appendChild(b)};
   if(kind==='pen'){swatches(INK,S.pen.c,c=>S.pen.c=c);widths([2,4,8,14],S.pen.w,w=>S.pen.w=w)}
   else if(kind==='hl'){swatches(HLC,S.hl.c,c=>S.hl.c=c);widths([14,22,32],S.hl.w,w=>S.hl.w=w)}
   else if(kind==='shape'){const r=row();for(const k in SHAPE_ICONS){const b=el('button','ib'+(k===S.shape.k?' on':''),`<svg class="i" viewBox="0 0 24 24">${SHAPE_ICONS[k]}</svg>`);b.onclick=()=>{S.shape.k=k;re()};r.appendChild(b)}
-    swatches(INK,S.shape.c,c=>S.shape.c=c);widths([2,3,6,10],S.shape.w,w=>S.shape.w=w);chips([[false,'Outline'],[true,'Filled']],S.shape.fill,v=>S.shape.fill=v)}
-  else if(kind==='note'){p.appendChild(el('div','lbl','Tap the board to add a note'));swatches(NOTEC,S.note.c,c=>S.note.c=c)}
-  else if(kind==='text'){p.appendChild(el('div','lbl','Tap the board to type'));swatches(INK,S.text.c,c=>S.text.c=c);chips(SIZES,S.text.z,z=>S.text.z=z)}
-  else if(kind==='sel'){const o=getObj(selId);if(!o){closePop();return}
-    const change=fn=>{const b=ser(o);fn();o._b=null;pushOp({k:'mod',id:o.id,b,a:ser(o)});dirty();updSel()};
+    swatches(INK,S.shape.c,c=>S.shape.c=c);widths([2,3,6,10],S.shape.w,w=>S.shape.w=w);fillBtn(S.shape.fill,v=>S.shape.fill=v)}
+  else if(kind==='note')swatches(NOTEC,S.note.c,c=>S.note.c=c);
+  else if(kind==='text'){swatches(INK,S.text.c,c=>S.text.c=c);chips(SIZES,S.text.z,z=>S.text.z=z)}
+  else if(kind==='eraser'){p.appendChild(el('div','lbl','Swipe across strokes to erase'))}
+  else if(kind==='sel'){const o=getObj(selId);if(!o)return;
+    const change=fn=>{const b=ser(o);fn();o._b=null;pushOp({k:'mod',id:o.id,b,a:ser(o)});dirty()};
+    if(o.t==='img')return;
     swatches(o.t==='note'?NOTEC:o.hl?HLC:INK,o.c,c=>change(()=>o.c=c));
     if(o.t==='text')chips(SIZES,o.z,z=>change(()=>o.z=z));
     if(o.t!=='note'&&o.t!=='text')widths(o.t==='stroke'?(o.hl?[14,22,32]:[2,4,8,14]):[2,3,6,10],o.w,w=>change(()=>o.w=w));
-    if(['rect','ellipse','tri'].includes(o.t))chips([[0,'Outline'],[1,'Filled']],o.fill?1:0,v=>change(()=>{if(v)o.fill=1;else delete o.fill}))}
-  p.style.display='block';
+    if(['rect','ellipse','tri'].includes(o.t))fillBtn(!!o.fill,v=>change(()=>{if(v)o.fill=1;else delete o.fill}))}
 }
+function renderRibbon(){fillOpts($('#g-opts'),tool,()=>{updTools();savePrefs();renderRibbon()})}
+function renderSelOpts(){fillOpts($('#g-selopts'),'sel',renderSelOpts)}
+function openPop(){}
 function closePop(){$('#pop').style.display='none';popKind=null}
 
 /* ---------- selection bar ---------- */
 function showGroup(sel){const g=$('#g-sel'),t=$('#g-tools'),want=sel?'flex':'none';if(g.style.display!==want){g.style.display=want;t.style.display=sel?'none':'flex';$('#tbs').scrollLeft=0}}
 function hideSelbar(){showGroup(false);if(popKind==='sel')closePop()}
 function updSel(){const o=selId&&getObj(selId);if(!o||editing||(act&&act.k==='move'&&act.moved)){hideSelbar();return}
-  showGroup(true);$('#s-edit').style.display=(o.t==='note'||o.t==='text')?'grid':'none';$('#s-dot').style.fill=col(o.c)}
+  showGroup(true);$('#s-edit').style.display=(o.t==='note'||o.t==='text')?'grid':'none';renderSelOpts()}
 $('#s-done').onclick=()=>{selId=null;closePop();updSel();dirty()};
 function setBar(show){document.body.classList.toggle('hidebar',!show);if(!show)closePop()}
 $('#hide').onclick=()=>setBar(false);$('#handle').onclick=()=>setBar(true);
 $('#s-edit').onclick=()=>{const o=getObj(selId);if(o)startEdit(o,false)};
-$('#s-style').onclick=()=>popKind==='sel'?closePop():openPop('sel');
 $('#s-dup').onclick=()=>{const o=getObj(selId);if(!o)return;const c=JSON.parse(ser(o));c.id=nextId++;moveObj(c,24,24);objs.push(c);pushOp({k:'add',id:c.id,i:objs.length-1,o:ser(c)});selId=c.id;updSel();dirty()};
 $('#s-front').onclick=()=>{const i=idxOf(selId);if(i<0||i===objs.length-1)return;const [o]=objs.splice(i,1);objs.push(o);pushOp({k:'ord',id:o.id,from:i,to:objs.length-1});dirty()};
 $('#s-del').onclick=()=>{const i=idxOf(selId);if(i<0)return;const o=objs[i];objs.splice(i,1);pushOp({k:'del',items:[[i,o.id,ser(o)]]});selId=null;closePop();updSel();dirty()};
@@ -482,7 +519,9 @@ $('#menu').onclick=()=>openSheet(cur.name,b=>{
   item(b,'Rename board','',()=>{closeSheet();renameCur()});
   item(b,'Hide toolbar','',()=>{closeSheet();setBar(false)});
   if(fsOK)item(b,(document.fullscreenElement||document.webkitFullscreenElement)?'Exit full screen':'Full screen','',()=>{closeSheet();toggleFS()});
-  item(b,'Insert screenshot here','',()=>{closeSheet();captureInto(false)});
+  item(b,'Add snapshot below','Ctrl+Alt+S',()=>{closeSheet();snapBelow()});
+  item(b,'New board from screen','Ctrl+Shift+D',()=>{closeSheet();captureInto(true)});
+  if(objs.some(o=>o.t==='img')){const locked=objs.some(o=>o.t==='img'&&o.lock);item(b,locked?'Unlock snapshots':'Lock snapshots',locked?'to move or delete':'',()=>{closeSheet();for(const o of objs)if(o.t==='img'){if(locked)delete o.lock;else o.lock=1}flush();toast(locked?'Snapshots unlocked — select to move or delete':'Snapshots locked')})}
   item(b,'Zoom to fit','',()=>{closeSheet();fit()});
   item(b,'Reset zoom',Math.round(cam.s*100)+'%',()=>{closeSheet();zoomAt(W/2,H/2,1/cam.s)});
   item(b,'Background',seg([['dots','Dots'],['grid','Grid'],['plain','Plain']],bgMode,v=>{bgMode=v;saveSoon();dirty()}));
@@ -591,11 +630,33 @@ async function captureInto(asNewBoard){if(capturing)return;capturing=true;commit
   try{await addImage(await grabScreen(),asNewBoard)}catch(e){if(!e||e.name!=='NotAllowedError'&&e.name!=='AbortError')toast(String((e&&e.message)||e))}
   finally{capturing=false}}
 $('#h-cap').onclick=()=>captureInto(true);
-$('#cap').onclick=()=>captureInto(true);
+$('#cap').onclick=()=>snapBelow();
+/* meeting mode: each snapshot goes under the previous one on the same board */
+let pendingView=null;
+function showTop(o){const s=cam.s;cam.x=W/2-(o.x+o.w/2)*s;cam.y=Math.max(70,H*.12)-o.y*s;dirty();saveSoon()}
+async function appendImage(blob){
+  if(!blob||!blob.size)return;
+  const bm=await createImageBitmap(blob);const k=uid();await IDB.put(k,blob);
+  if(!cur)openBoard(newBoard('Meeting · '+stamp()));
+  imgCache.set(k,bm);
+  const sd=window.devicePixelRatio||1;let w=bm.width/sd,h=bm.height/sd,x=0,y=0;
+  const imgs=objs.filter(o=>o.t==='img'),first=!objs.length;
+  if(!first){const b=allBounds(),ref=imgs[imgs.length-1];x=ref?ref.x:b.x;y=b.y+b.h+48;if(ref){h*=ref.w/w;w=ref.w}}
+  const o={id:nextId++,t:'img',k,x:Math.round(x),y:Math.round(y),w:Math.round(w),h:Math.round(h),lock:1};
+  objs.push(o);pushOp({k:'add',id:o.id,i:objs.length-1,o:ser(o)});flush();
+  if(document.hidden||W<100)pendingView=o;
+  else if(first){cam.s=clamp(Math.min((W-80)/o.w,(H-120)/o.h),.1,2);showTop(o)}else showTop(o);
+  toast('Snapshot '+(imgs.length+1)+' added');dirty();
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&pendingView&&cur){const o=pendingView;pendingView=null;setTimeout(()=>{if(W>100){if(cam.s<.12)cam.s=clamp(Math.min((W-80)/o.w,(H-120)/o.h),.1,2);showTop(o)}},60)}});
+async function snapBelow(){if(capturing)return;capturing=true;commitEdit();closePop();
+  try{await appendImage(await grabScreen())}catch(e){if(!e||e.name!=='NotAllowedError'&&e.name!=='AbortError')toast(String((e&&e.message)||e))}
+  finally{capturing=false}}
 if(TAURI&&TAURI.event){
   TAURI.event.listen('screen-captured',async()=>{try{const buf=await TAURI.core.invoke('take_pending');if(buf&&buf.byteLength){commitEdit();closeSheet();await addImage(new Blob([buf],{type:'image/jpeg'}),true)}}catch(e){toast('Capture failed')}});
+  TAURI.event.listen('screen-appended',async()=>{try{const buf=await TAURI.core.invoke('take_pending');if(buf&&buf.byteLength){commitEdit();await appendImage(new Blob([buf],{type:'image/jpeg'}))}}catch(e){toast('Capture failed')}});
   TAURI.event.listen('capture-failed',e=>toast('Capture failed: '+e.payload));
-  $('#h-hint').textContent='Tip: press Ctrl+Shift+D anywhere to turn your screen into a board';
+  $('#h-hint').textContent='Ctrl+Shift+D: screen → new board   ·   Ctrl+Alt+S: add snapshot below (great for meetings)';
 }
 addEventListener('paste',e=>{if(!cur||editing||(e.target&&e.target.tagName==='INPUT'))return;
   const it=[...((e.clipboardData&&e.clipboardData.items)||[])].find(i=>i.type.startsWith('image/'));if(!it)return;e.preventDefault();addImage(it.getAsFile(),false)});
