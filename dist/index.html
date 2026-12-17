@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#fafafa">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Discuss.TM v3.1</title>
+<title>Discuss.TM v3.2</title>
 <style>
 :root{--bg:#fafafa;--panel:#fff;--ink:#111;--inv:#fff;--muted:#8a8a8a;--line:rgba(0,0,0,.09);--soft:rgba(0,0,0,.05);--shadow:0 4px 20px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.06)}
 body.dark{--bg:#121212;--panel:#1e1e1e;--ink:#f1f1f1;--inv:#121212;--muted:#8d8d8d;--line:rgba(255,255,255,.1);--soft:rgba(255,255,255,.07);--shadow:0 4px 20px rgba(0,0,0,.5)}
@@ -156,6 +156,7 @@ textarea#ed{position:fixed;border:0;outline:0;background:transparent;resize:none
       <button class="ib" id="s-edit" aria-label="Edit text"><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
       <button class="ib" id="s-dup" aria-label="Duplicate"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
       <button class="ib" id="s-front" aria-label="Bring to front"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5" opacity=".45"/></svg></button>
+      <button class="ib" id="s-copy" aria-label="Copy as image" title="Copy as image (Ctrl+C) — paste into PowerPoint"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/><path d="M11 17l2.5-3 2 2 1.5-2 1 3"/></svg></button>
       <button class="ib red" id="s-del" aria-label="Delete"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>
       <span class="sep"></span>
       <div class="inl" id="g-selopts"></div>
@@ -179,7 +180,7 @@ textarea#ed{position:fixed;border:0;outline:0;background:transparent;resize:none
 
 <script>
 'use strict';
-const APP='Discuss.TM',VERSION='3.1';
+const APP='Discuss.TM',VERSION='3.2';
 const $=s=>document.querySelector(s);
 const FONT='-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
 const cv=$('#c'),ctx=cv.getContext('2d',{alpha:false});
@@ -257,7 +258,7 @@ const bounds=o=>o._b||(o._b=calcB(o));
 function allBounds(){let a=1e9,b=1e9,c=-1e9,d=-1e9;for(const o of objs){const r=bounds(o);a=Math.min(a,r.x);b=Math.min(b,r.y);c=Math.max(c,r.x+r.w);d=Math.max(d,r.y+r.h)}return{x:a,y:b,w:c-a,h:d-b}}
 const inBox=(r,x,y,pad)=>x>=r.x-pad&&x<=r.x+r.w+pad&&y>=r.y-pad&&y<=r.y+r.h+pad;
 function hit(o,x,y,r,edge){
-  if(o.lock)return false;
+  if(o.lock&&edge)return false;
   if(!inBox(bounds(o),x,y,r))return false;
   const tol=(o.w||0)/2+r;
   switch(o.t){
@@ -376,7 +377,7 @@ cv.addEventListener('pointerdown',e=>{
     case 'eraser':act={k:'erase',items:[]};erPos={x:e.clientX,y:e.clientY};eraseAt(w);break;
     case 'note':case 'text':act={k:'place',sx:e.clientX,sy:e.clientY,w};break;
     case 'select':{const o=topHit(w.x,w.y,10/cam.s),now=Date.now();
-      if(o){if(o.id===lastTap.id&&now-lastTap.t<380&&(o.t==='note'||o.t==='text'))act={k:'edit',o};else{selId=o.id;act={k:'move',o,lw:w,moved:false,sx:e.clientX,sy:e.clientY}}lastTap={t:now,id:o.id}}
+      if(o){if(o.id===lastTap.id&&now-lastTap.t<380&&(o.t==='note'||o.t==='text'))act={k:'edit',o};else{selId=o.id;act=o.lock?{k:'pan',lx:e.clientX,ly:e.clientY}:{k:'move',o,lw:w,moved:false,sx:e.clientX,sy:e.clientY}}lastTap={t:now,id:o.id}}
       else{selId=null;lastTap={t:0,id:null};act={k:'pan',lx:e.clientX,ly:e.clientY}}
       updSel();break}
   }
@@ -467,7 +468,7 @@ function fillOpts(p,kind,re){
   else if(kind==='eraser'){p.appendChild(el('div','lbl','Swipe across strokes to erase'))}
   else if(kind==='sel'){const o=getObj(selId);if(!o)return;
     const change=fn=>{const b=ser(o);fn();o._b=null;pushOp({k:'mod',id:o.id,b,a:ser(o)});dirty()};
-    if(o.t==='img')return;
+    if(o.t==='img'){p.appendChild(el('div','lbl','Snapshot · copy it into PowerPoint, or ••• → Export to PowerPoint'));return}
     swatches(o.t==='note'?NOTEC:o.hl?HLC:INK,o.c,c=>change(()=>o.c=c));
     if(o.t==='text')chips(SIZES,o.z,z=>change(()=>o.z=z));
     if(o.t!=='note'&&o.t!=='text')widths(o.t==='stroke'?(o.hl?[14,22,32]:[2,4,8,14]):[2,3,6,10],o.w,w=>change(()=>o.w=w));
@@ -482,7 +483,7 @@ function closePop(){$('#pop').style.display='none';popKind=null}
 function showGroup(sel){const g=$('#g-sel'),t=$('#g-tools'),want=sel?'flex':'none';if(g.style.display!==want){g.style.display=want;t.style.display=sel?'none':'flex';$('#tbs').scrollLeft=0}}
 function hideSelbar(){showGroup(false);if(popKind==='sel')closePop()}
 function updSel(){const o=selId&&getObj(selId);if(!o||editing||(act&&act.k==='move'&&act.moved)){hideSelbar();return}
-  showGroup(true);$('#s-edit').style.display=(o.t==='note'||o.t==='text')?'grid':'none';renderSelOpts()}
+  showGroup(true);$('#s-edit').style.display=(o.t==='note'||o.t==='text')?'grid':'none';$('#s-dup').style.display=o.t==='img'?'none':'grid';renderSelOpts()}
 $('#s-done').onclick=()=>{selId=null;closePop();updSel();dirty()};
 function setBar(show){document.body.classList.toggle('hidebar',!show);if(!show)closePop()}
 $('#hide').onclick=()=>setBar(false);$('#handle').onclick=()=>setBar(true);
@@ -526,6 +527,8 @@ $('#menu').onclick=()=>openSheet(cur.name,b=>{
   item(b,'Reset zoom',Math.round(cam.s*100)+'%',()=>{closeSheet();zoomAt(W/2,H/2,1/cam.s)});
   item(b,'Background',seg([['dots','Dots'],['grid','Grid'],['plain','Plain']],bgMode,v=>{bgMode=v;saveSoon();dirty()}));
   item(b,'Theme',seg([[false,'Light'],[true,'Dark']],prefs.dark,v=>{setDark(v);dirty()}));
+  item(b,'Export to PowerPoint',objs.some(o=>o.t==='img')?'1 slide per snapshot':'',()=>{closeSheet();exportPPTX()});
+  item(b,'Copy board as image','',()=>{closeSheet();copyBoard()});
   item(b,'Export as image','',()=>{closeSheet();exportPNG()});
   item(b,'Clear board','',async()=>{closeSheet();if(!objs.length){toast('Board is already empty');return}
     if(await dialog({title:'Clear this board?',msg:'Everything on it will be removed. You can undo this.',ok:'Clear',danger:true})){
@@ -538,9 +541,85 @@ function renderTo(w,h,pad,maxScale){const b=allBounds(),sc=Math.min(maxScale,(w-
 function exportPNG(){commitEdit();if(!objs.length){toast('Nothing to export yet');return}
   const b=allBounds(),sc=Math.min(2,5000/(b.w+80),5000/(b.h+80));const c=renderTo(Math.ceil((b.w+80)*sc),Math.ceil((b.h+80)*sc),40*sc,sc);
   const url=c.toDataURL('image/png');c.width=c.height=0;
+  if(TAURI&&TAURI.core){fetch(url).then(r=>r.blob()).then(b=>saveFile(b,cur.name+'.png'));return}
   if(window.Android&&Android.saveImage){const n=(cur.name+'-'+new Date().toISOString().slice(0,16)).replace(/[^\w.-]+/g,'_')+'.png';const r=Android.saveImage(url,n);toast(r==='ERR'?'Could not save image':r);return}
   $('#expimg').src=url;$('#modal').style.display='flex'}
 $('#modal-x').onclick=()=>{$('#modal').style.display='none';$('#expimg').removeAttribute('src')};
+/* ---------- copy & PowerPoint export ---------- */
+/* render every object that falls inside world rect r, at px pixels per world unit */
+function renderRegion(r,px,bg){const c=document.createElement('canvas');c.width=Math.max(1,Math.round(r.w*px));c.height=Math.max(1,Math.round(r.h*px));
+  const g=c.getContext('2d');g.fillStyle=bg||bgColor();g.fillRect(0,0,c.width,c.height);g.setTransform(px,0,0,px,-r.x*px,-r.y*px);
+  for(const o of objs){const b=bounds(o);if(b.x>r.x+r.w||b.y>r.y+r.h||b.x+b.w<r.x||b.y+b.h<r.y)continue;drawObj(g,o)}return c}
+function imgPx(o){const bm=getImg(o.k);return bm?bm.width/o.w:2}
+function objCanvas(o){if(o.t==='img')return renderRegion({x:o.x,y:o.y,w:o.w,h:o.h},imgPx(o),'#ffffff');
+  const b=bounds(o),pad=12;return renderRegion({x:b.x-pad,y:b.y-pad,w:b.w+2*pad,h:b.h+2*pad},2)}
+function boardCanvas(){const b=allBounds(),pad=40,px=Math.min(2,6000/(b.w+2*pad),6000/(b.h+2*pad));return renderRegion({x:b.x-pad,y:b.y-pad,w:b.w+2*pad,h:b.h+2*pad},px)}
+const toBlob=(c,type,q)=>new Promise(r=>c.toBlob(b=>{c.width=c.height=0;r(b)},type,q));
+async function copyCanvas(c,what){try{const b=await toBlob(c,'image/png');await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);toast(what+' copied — paste into PowerPoint with Ctrl+V')}
+  catch(e){toast('Copy is not available here — use Export instead')}}
+function copySelected(){const o=getObj(selId);if(!o)return;commitEdit();copyCanvas(objCanvas(o),o.t==='img'?'Snapshot':'Selection')}
+function copyBoard(){commitEdit();if(!objs.length){toast('Nothing to copy yet');return}copyCanvas(boardCanvas(),'Board')}
+$('#s-copy').onclick=copySelected;
+async function saveFile(blob,name){name=name.replace(/[^\w .()-]+/g,'_');
+  if(TAURI&&TAURI.core){try{const buf=new Uint8Array(await blob.arrayBuffer());const path=await TAURI.core.invoke('save_file',buf,{headers:{'x-name':name}});toast('Saved to '+path)}catch(e){toast('Could not save: '+e)}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('Downloaded '+name)}
+/* minimal zip writer (stored entries) */
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CRC_T[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function zipBlob(files,type){const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  const d=new Date(),dd=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate(),tt=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1);
+  for(const f of files){const nm=enc.encode(f.name),data=typeof f.data==='string'?enc.encode(f.data):f.data,crc=crc32(data),n=data.length;
+    const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(10,tt,true);h.setUint16(12,dd,true);h.setUint32(14,crc,true);h.setUint32(18,n,true);h.setUint32(22,n,true);h.setUint16(26,nm.length,true);
+    parts.push(new Uint8Array(h.buffer),nm,data);
+    const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(12,tt,true);c.setUint16(14,dd,true);c.setUint32(16,crc,true);c.setUint32(20,n,true);c.setUint32(24,n,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+    cen.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+n}
+  let cs=0;for(const x of cen)cs+=x.length;
+  const e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cen,new Uint8Array(e.buffer)],{type})}
+const xesc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function buildPPTX(slides,title){ /* slides: [{data:Uint8Array(jpeg), w, h}] */
+  const NS='xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+  const X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',R='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const rels=list=>X+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+list.map(([id,t,tg])=>`<Relationship Id="${id}" Type="${t.startsWith('http')?t:R+'/'+t}" Target="${tg}"/>`).join('')+'</Relationships>';
+  const GRP='<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
+  const SW=12192000,SH=6858000,M=228600,n=slides.length,CT='application/vnd.openxmlformats-officedocument.';
+  const F=[];
+  F.push({name:'[Content_Types].xml',data:X+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/>'
+    +`<Override PartName="/ppt/presentation.xml" ContentType="${CT}presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="${CT}presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="${CT}presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="${CT}theme+xml"/><Override PartName="/ppt/presProps.xml" ContentType="${CT}presentationml.presProps+xml"/><Override PartName="/ppt/viewProps.xml" ContentType="${CT}presentationml.viewProps+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="${CT}presentationml.tableStyles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="${CT}extended-properties+xml"/>`
+    +slides.map((_,i)=>`<Override PartName="/ppt/slides/slide${i+1}.xml" ContentType="${CT}presentationml.slide+xml"/>`).join('')+'</Types>'});
+  F.push({name:'_rels/.rels',data:rels([['rId1','officeDocument','ppt/presentation.xml'],['rId2','http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties','docProps/core.xml'],['rId3','extended-properties','docProps/app.xml']])});
+  const now=new Date().toISOString().replace(/\.\d+Z$/,'Z');
+  F.push({name:'docProps/core.xml',data:X+`<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xesc(title)}</dc:title><dc:creator>Discuss.TM</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`});
+  F.push({name:'docProps/app.xml',data:X+`<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Discuss.TM</Application><Slides>${n}</Slides></Properties>`});
+  F.push({name:'ppt/presentation.xml',data:X+`<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>`+slides.map((_,i)=>`<p:sldId id="${256+i}" r:id="rId${10+i}"/>`).join('')+`</p:sldIdLst><p:sldSz cx="${SW}" cy="${SH}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`});
+  F.push({name:'ppt/_rels/presentation.xml.rels',data:rels([['rId1','slideMaster','slideMasters/slideMaster1.xml'],['rId2','theme','theme/theme1.xml'],['rId3','presProps','presProps.xml'],['rId4','viewProps','viewProps.xml'],['rId5','tableStyles','tableStyles.xml'],...slides.map((_,i)=>['rId'+(10+i),'slide',`slides/slide${i+1}.xml`])])});
+  F.push({name:'ppt/presProps.xml',data:X+`<p:presentationPr ${NS}/>`});
+  F.push({name:'ppt/viewProps.xml',data:X+`<p:viewPr ${NS}><p:normalViewPr><p:restoredLeft sz="15620"/><p:restoredTop sz="94660"/></p:normalViewPr><p:gridSpacing cx="76200" cy="76200"/></p:viewPr>`});
+  F.push({name:'ppt/tableStyles.xml',data:X+'<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>'});
+  F.push({name:'ppt/slideMasters/slideMaster1.xml',data:X+`<p:sldMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${GRP}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="4400"/></a:lvl1pPr></p:titleStyle><p:bodyStyle><a:lvl1pPr><a:defRPr sz="2800"/></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`});
+  F.push({name:'ppt/slideMasters/_rels/slideMaster1.xml.rels',data:rels([['rId1','slideLayout','../slideLayouts/slideLayout1.xml'],['rId2','theme','../theme/theme1.xml']])});
+  F.push({name:'ppt/slideLayouts/slideLayout1.xml',data:X+`<p:sldLayout ${NS} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${GRP}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`});
+  F.push({name:'ppt/slideLayouts/_rels/slideLayout1.xml.rels',data:rels([['rId1','slideMaster','../slideMasters/slideMaster1.xml']])});
+  const sc=(n,v)=>`<a:${n}><a:srgbClr val="${v}"/></a:${n}>`,ph='<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
+  F.push({name:'ppt/theme/theme1.xml',data:X+'<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office Theme"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>'
+    +sc('dk2','44546A')+sc('lt2','E7E6E6')+sc('accent1','4472C4')+sc('accent2','ED7D31')+sc('accent3','A5A5A5')+sc('accent4','FFC000')+sc('accent5','5B9BD5')+sc('accent6','70AD47')+sc('hlink','0563C1')+sc('folHlink','954F72')
+    +'</a:clrScheme><a:fontScheme name="Office"><a:majorFont><a:latin typeface="Calibri Light"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Office">'
+    +'<a:fillStyleLst>'+ph+ph+ph+'</a:fillStyleLst><a:lnStyleLst>'+[6350,12700,19050].map(w=>`<a:ln w="${w}">${ph}</a:ln>`).join('')+'</a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst>'+ph+ph+ph+'</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>'});
+  slides.forEach((sl,i)=>{const k=Math.min((SW-2*M)/sl.w,(SH-2*M)/sl.h),cx=Math.round(sl.w*k),cy=Math.round(sl.h*k),x=Math.round((SW-cx)/2),y=Math.round((SH-cy)/2);
+    F.push({name:`ppt/slides/slide${i+1}.xml`,data:X+`<p:sld ${NS}><p:cSld><p:spTree>${GRP}<p:pic><p:nvPicPr><p:cNvPr id="2" name="Snapshot ${i+1}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`});
+    F.push({name:`ppt/slides/_rels/slide${i+1}.xml.rels`,data:rels([['rId1','slideLayout','../slideLayouts/slideLayout1.xml'],['rId2','image',`../media/image${i+1}.jpeg`]])});
+    F.push({name:`ppt/media/image${i+1}.jpeg`,data:sl.data})});
+  return zipBlob(F,'application/vnd.openxmlformats-officedocument.presentationml.presentation')}
+let exporting=false;
+async function exportPPTX(){if(exporting)return;commitEdit();if(!objs.length){toast('Nothing to export yet');return}
+  exporting=true;toast('Building PowerPoint…');
+  try{
+    const shots=objs.filter(o=>o.t==='img').sort((a,b)=>a.y-b.y||a.x-b.x);
+    await Promise.all(shots.map(o=>new Promise(r=>{if(getImg(o.k))return r();const t0=Date.now(),iv=setInterval(()=>{if(getImg(o.k)||Date.now()-t0>4000){clearInterval(iv);r()}},50)})));
+    const canv=shots.length?shots.map(objCanvas):[boardCanvas()];
+    const slides=[];for(const c of canv){const w=c.width,h=c.height;const b=await toBlob(c,'image/jpeg',.9);slides.push({data:new Uint8Array(await b.arrayBuffer()),w,h})}
+    await saveFile(buildPPTX(slides,cur.name),cur.name+'.pptx');
+  }catch(e){toast('Export failed: '+((e&&e.message)||e))}finally{exporting=false}}
 function makeThumb(){if(!objs.length)return'';const c=renderTo(320,220,14,1.5);const d=c.toDataURL('image/jpeg',.7);c.width=c.height=0;return d}
 
 /* ================= boards ================= */
@@ -668,6 +747,7 @@ addEventListener('keydown',e=>{if(!cur||e.target.tagName==='INPUT')return;if(edi
   if(m&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}
   else if(m&&e.key.toLowerCase()==='y'){e.preventDefault();redo()}
   else if((e.key==='Delete'||e.key==='Backspace')&&selId)$('#s-del').click();
+  else if(m&&e.key.toLowerCase()==='c'&&selId){e.preventDefault();copySelected()}
   else if(e.key===' ')spaceDown=true;
   else if(!m){const k={v:'select',p:'pen',h:'hl',e:'eraser',s:'shape',n:'note',t:'text'}[e.key.toLowerCase()];if(k)setTool(k)}});
 addEventListener('keyup',e=>{if(e.key===' ')spaceDown=false});

@@ -1,4 +1,4 @@
-// Discuss.TM v3.1 — desktop shell: native screen capture + global hotkeys.
+// Discuss.TM v3.2 — desktop shell: native screen capture + global hotkeys.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{
@@ -17,7 +17,7 @@ use tauri::{ipc::Response, AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use xcap::Monitor;
 
-pub const VERSION: &str = "3.1";
+pub const VERSION: &str = "3.2";
 const MAX_WIDTH: u32 = 2560; // keep screenshots light on memory and disk
 
 /// Screenshots taken by the global hotkeys, waiting (in order) for the page to collect them.
@@ -93,6 +93,45 @@ fn take_pending(state: tauri::State<'_, Pending>) -> Response {
     Response::new(bytes)
 }
 
+/// Save an exported file (PowerPoint / PNG) to Downloads\Discuss.TM and show it in Explorer.
+#[tauri::command]
+async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("No file data".into());
+    };
+    let raw = request
+        .headers()
+        .get("x-name")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("Discuss.TM export");
+    let name: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || " ._-()".contains(c) { c } else { '_' })
+        .collect();
+    let name = if name.trim().is_empty() { "Discuss.TM export".to_string() } else { name };
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?.join("Discuss.TM");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) => (s.to_string(), format!(".{e}")),
+        None => (name.clone(), String::new()),
+    };
+    let mut path = dir.join(&name);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    std::fs::write(&path, data).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .spawn();
+    }
+    Ok(path.display().to_string())
+}
+
 /// `append = false`: new board, bring the app to front.
 /// `append = true`: add below the last snapshot and stay in the background (meeting mode).
 fn hotkey_capture(app: AppHandle, append: bool) {
@@ -151,7 +190,7 @@ fn main() {
             let _ = app.global_shortcut().register(snap_below);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![capture_screen, take_pending])
+        .invoke_handler(tauri::generate_handler![capture_screen, take_pending, save_file])
         .run(tauri::generate_context!())
         .expect("error while running Discuss.TM");
 }
